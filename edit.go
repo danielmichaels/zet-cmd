@@ -1,17 +1,42 @@
 package zet
 
 import (
+	"errors"
 	"fmt"
 	"github.com/danielmichaels/zet-cmd/internal/term"
 	"os"
+	"os/exec"
 	"strconv"
+	"strings"
 )
 
 func (z *Zet) editAndCommit(zet string) error {
-	if err := term.Exec(Editor, z.GetReadme(zet)); err != nil {
+	editor, err := editorCommand()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(zet); err != nil {
+		return fmt.Errorf("zet %q not found: %w", zet, err)
+	}
+	z.Path = zet
+	if err := term.Exec(append(editor, z.GetReadme(zet))...); err != nil {
 		return err
 	}
 	return z.scanAndCommit(zet)
+}
+
+func editorCommand() ([]string, error) {
+	if _, err := exec.LookPath(Editor); err == nil {
+		return []string{Editor}, nil
+	}
+	parts := strings.Fields(Editor)
+	if len(parts) == 0 {
+		return nil, errors.New("EDITOR is not set")
+	}
+	if _, err := exec.LookPath(parts[0]); err != nil {
+		return nil, fmt.Errorf("EDITOR cannot be run: %w", err)
+	}
+	return parts, nil
 }
 
 // searchScanner searches for zet notes matching the provided search term, displays matching results,
@@ -36,12 +61,20 @@ func (z *Zet) searchScanner(query string) error {
 		os.Exit(0)
 	}
 
-	choice, _ := strconv.Atoi(prompt)
-	if choice < 0 || choice >= len(results) {
+	choice, ok := pickTitle(prompt, results)
+	if !ok {
 		fmt.Println("Key entered does not match, or zet could not be found")
 		os.Exit(0)
 	}
-	z.Path = results[choice].Id
-	z.Title = results[choice].Title
+	z.Path = choice.Id
+	z.Title = choice.Title
 	return nil
+}
+
+func pickTitle(input string, titles []Title) (Title, bool) {
+	i, err := strconv.Atoi(strings.TrimSpace(input))
+	if err != nil || i < 0 || i >= len(titles) {
+		return Title{}, false
+	}
+	return titles[i], true
 }

@@ -23,7 +23,6 @@ func (v VersionFlag) BeforeApply(app *kong.Kong, vars kong.Vars) error {
 
 type CLI struct {
 	Version VersionFlag `help:"Print version information and quit" name:"version"`
-	zet.Globals
 
 	// Commands
 	Create zet.CreateCmd `cmd:"" aliases:"new" help:"Create a new zet"`
@@ -60,7 +59,7 @@ func run() error {
 		kong.Vars{
 			"version": string(cli.Version),
 		})
-	err := ctx.Run(cli.Globals)
+	err := ctx.Run()
 	ctx.FatalIfErrorf(err)
 	return nil
 }

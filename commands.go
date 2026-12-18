@@ -4,16 +4,15 @@ import (
 	"fmt"
 )
 
-type Globals struct {
-	Verbose bool `help:"Enable verbose mode" short:"v"`
-}
-
 type CreateCmd struct {
 	Title string `arg:"" help:"Title of the zet to create"`
 }
 
 func (c *CreateCmd) Run() error {
 	z := Zet{Title: c.Title}
+	if _, err := editorCommand(); err != nil {
+		return err
+	}
 
 	dir, err := z.CreateDir()
 	if err != nil {

@@ -2,6 +2,8 @@ module github.com/danielmichaels/zet-cmd
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	charm.land/glamour/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1

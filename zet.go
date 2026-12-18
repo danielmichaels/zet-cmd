@@ -4,17 +4,20 @@
 package zet
 
 import (
-	"bufio"
 	"charm.land/glamour/v2"
 	"charm.land/glamour/v2/styles"
 	"charm.land/lipgloss/v2"
+	"errors"
 	"fmt"
 	"github.com/danielmichaels/zet-cmd/internal/term"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const zetWordWrap = 73
@@ -91,6 +94,9 @@ func (z *Zet) FindTags(tag string, files []string) ([]Title, error) {
 	for _, f := range files {
 		z.Path = f
 		hit, err := z.SearchTags(tag)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +119,11 @@ func (z *Zet) FindTitles(files []string) ([]Title, error) {
 	var titles []Title
 	for _, f := range files {
 		z.Path = f
-		if err := z.GetTitle(); err != nil {
+		err := z.GetTitle()
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
 			return nil, err
 		}
 		titles = append(titles, Title{Id: f, Title: z.Title})
@@ -122,8 +132,9 @@ func (z *Zet) FindTitles(files []string) ([]Title, error) {
 }
 
 // SearchTitles searches through a slice of Title for any matching query element.
-// The search uses strings.Contains and will match partials within a string.
+// The search ignores case and will match partials within a string.
 func (z *Zet) SearchTitles(query string, titles []Title) []Title {
+	query = strings.ToLower(query)
 	var results []Title
 	for _, t := range titles {
 		if strings.Contains(strings.ToLower(t.Title), query) {
@@ -137,36 +148,35 @@ func (z *Zet) SearchTitles(query string, titles []Title) []Title {
 // is used to retrieve the full path to the README.md being written to or read from.
 func (z *Zet) GetReadme(path string) string { return filepath.Join(path, "README.md") }
 
-// SearchTags scans an open file for a tag and uses regexp to find any matches.
-// Matching tags return a truthy boolean.
+// SearchTags reports whether the Zet contains the whole tag, ignoring case.
 func (z *Zet) SearchTags(tag string) (bool, error) {
-	reg := regexp.MustCompile(fmt.Sprintf("(#%s+)", tag))
-	f, _ := os.Open(z.GetReadme(z.Path))
-	defer func() { _ = f.Close() }()
-	s := bufio.NewScanner(f)
-	hit := false
-	for s.Scan() {
-		if reg.MatchString(s.Text()) {
-			hit = true
-		}
-	}
-	if err := s.Err(); err != nil {
+	c, err := os.ReadFile(z.GetReadme(z.Path))
+	if err != nil {
 		return false, err
 	}
-	return hit, nil
+	want := "#" + strings.TrimPrefix(tag, "#")
+	words := strings.FieldsFunc(string(c), func(r rune) bool {
+		return unicode.IsSpace(r) || r == ','
+	})
+	for _, w := range words {
+		if strings.EqualFold(w, want) || strings.EqualFold(strings.Trim(w, "()[].;:!?*_`\"'"), want) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // GetTitle inspects the Zet README.md from the z.Path and retrieves the
 // h1 title. This ensures that the title is up-to-date as it may have been
 // altered after its initial creation.
 func (z *Zet) GetTitle() error {
-	f, _ := os.Open(z.GetReadme(z.Path))
-	defer func() { _ = f.Close() }()
-	s := bufio.NewScanner(f)
-	if s.Scan() {
-		z.Title = strings.TrimSpace(strings.ReplaceAll(s.Text(), "#", ""))
+	c, err := os.ReadFile(z.GetReadme(z.Path))
+	if err != nil {
+		return err
 	}
-	return s.Err()
+	line, _, _ := strings.Cut(string(c), "\n")
+	z.Title = strings.TrimSpace(strings.TrimLeft(line, "#"))
+	return nil
 }
 
 // CreateReadme builds the zet README.md file structure, sets the permissions
@@ -198,6 +208,9 @@ func (z *Zet) ReadDir(path string) ([]string, error) {
 // CreateDir creates a directory inside the zet repository using the Isosec
 // function to create the directory using the returned timestamp.
 func (z *Zet) CreateDir() (string, error) {
+	if err := z.ChangeDir(Repo); err != nil {
+		return "", err
+	}
 	path := filepath.Join(Repo, Isosec())
 	if err := os.MkdirAll(path, 0755); err != nil {
 		return "", err
@@ -208,6 +221,9 @@ func (z *Zet) CreateDir() (string, error) {
 // ChangeDir must be called during any git operation otherwise the git command
 // cannot be called within the zet repo reliably
 func (z *Zet) ChangeDir(path string) error {
+	if path == "" {
+		return errors.New("ZETDIR is not set")
+	}
 	if err := os.Chdir(path); err != nil {
 		return fmt.Errorf("file does not exist %q", path)
 	}
@@ -215,21 +231,16 @@ func (z *Zet) ChangeDir(path string) error {
 }
 
 // Last inspects the Zet repo directories (Isosec folders) and returns the
-// most recent directory.
+// most recently created directory.
 func (z *Zet) Last() (string, error) {
-	files, _ := z.ReadDir(Repo)
-	var last string
-	var newest int64
-	for _, f := range files {
-		fi, err := os.Stat(f)
-		if err != nil {
-			return "", err
-		}
-		if modified := fi.ModTime().Unix(); modified > newest {
-			newest = modified
-			last = f
-		}
+	files, err := z.ReadDir(Repo)
+	if err != nil {
+		return "", err
 	}
+	if len(files) == 0 {
+		return "", errors.New("no zets found")
+	}
+	last := slices.Max(files)
 	// Set path on Zet now as its used everywhere
 	z.Path = filepath.Join(Repo, last)
 	return last, nil
@@ -251,18 +262,18 @@ func (z *Zet) CheckZetConfig() error {
 	// Git/Repo variables
 	heading(term.Yellow, "Repository Variables")
 	field("RepoName: ", RepoName)
-	repos := os.Getenv("REPOS")
-	if repos == "" {
-		repos = term.Red + "Variable not set. Must point to the `zet` git repo locally." + term.Reset
+	zetdir := os.Getenv("ZETDIR")
+	if zetdir == "" {
+		zetdir = term.Red + "Variable not set. Must point to the `zet` git repo locally." + term.Reset
 	}
-	field("Repos Variable: ", repos)
+	field("ZETDIR: ", zetdir)
 	field("GitUser: ", GitUser)
 	field("Repo: ", Repo)
 	field("System Zet Repo: ", Repo)
 	// Future use case info
 	heading(term.Yellow, "Utility Directories")
 	field("Pictures Directory: ", Pictures)
-	field("Screenshots Directory:", Screenshots)
+	field("Screenshots Directory: ", Screenshots)
 	field("Downloads Directory: ", Downloads)
 	// Check directories exist
 	heading(term.Yellow, "Directories Exist")
