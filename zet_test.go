@@ -93,7 +93,7 @@ func newRepo(t *testing.T) string {
 	git(t, Repo, "add", "-A")
 	git(t, Repo, "commit", "-qm", "init")
 	git(t, Repo, "push", "-q", "origin", "main")
-	setEditor(t, `echo edited >> "$1"`, "")
+	setEditor(t, `sed -i.bak "s/^body$/edited/" "$1" && rm "$1.bak"`, "")
 	setInput(t, "y\n")
 	return remote
 }
@@ -107,14 +107,6 @@ func assertPushed(t *testing.T, remote, subject string, files ...string) {
 	if !slices.Equal(got, files) {
 		t.Errorf("pushed files = %v, want %v", got, files)
 	}
-}
-
-func ids(titles []Title) []string {
-	var out []string
-	for _, v := range titles {
-		out = append(out, v.Id)
-	}
-	return out
 }
 
 func TestEditByIDCommitsThatZet(t *testing.T) {
@@ -223,88 +215,6 @@ func TestCreateWithoutZetdirWritesNothing(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 0 {
 		t.Errorf("entries = %v, err = %v", entries, err)
-	}
-}
-
-func TestListingToleratesMissingAndEmptyReadmes(t *testing.T) {
-	newRepo(t)
-	if err := os.Mkdir(filepath.Join(Repo, "20220404000000"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeZet(t, "20220505000000", "")
-	got, err := new(Zet).allTitles()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []Title{
-		{alphaID, "Alpha Note"},
-		{csharpID, "C# tips"},
-		{gammaID, "Gamma note"},
-		{"20220505000000", ""},
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("titles = %v, want %v", got, want)
-	}
-	if _, err := new(Zet).FindTags("go", []string{"20220404000000"}); err != nil {
-		t.Error(err)
-	}
-}
-
-func TestSearchTitlesIgnoresCase(t *testing.T) {
-	titles := []Title{{alphaID, "Alpha Note"}, {gammaID, "Gamma"}}
-	for _, query := range []string{"alpha", "Alpha", "ALPHA"} {
-		if got := ids(new(Zet).SearchTitles(query, titles)); !slices.Equal(got, []string{alphaID}) {
-			t.Errorf("SearchTitles(%q) = %v", query, got)
-		}
-	}
-}
-
-func TestFindTagsMatchesWholeTags(t *testing.T) {
-	newRepo(t)
-	z := new(Zet)
-	files, err := z.repoZets()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for tag, want := range map[string][]string{
-		"go":     {csharpID},
-		"#go":    {csharpID},
-		"Golang": {alphaID},
-		"c++":    {csharpID},
-		"c(":     nil,
-	} {
-		titles, err := z.FindTags(tag, files)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := ids(titles); !slices.Equal(got, want) {
-			t.Errorf("FindTags(%q) = %v, want %v", tag, got, want)
-		}
-	}
-}
-
-func TestSearchTagsHandlesPunctuation(t *testing.T) {
-	setRepo(t, t.TempDir())
-	writeZet(t, alphaID, "# Title\n\n> (#one) #two,#three. #multi-word\n")
-	z := &Zet{Path: filepath.Join(Repo, alphaID)}
-	for tag, want := range map[string]bool{
-		"one": true, "two": true, "three": true, "multi-word": true, "multi": false, "Title": false,
-	} {
-		if got, err := z.SearchTags(tag); err != nil || got != want {
-			t.Errorf("SearchTags(%q) = %v, %v", tag, got, err)
-		}
-	}
-}
-
-func TestPickTitleRejectsInvalidInput(t *testing.T) {
-	titles := []Title{{alphaID, "Alpha"}, {gammaID, "Gamma"}}
-	for _, input := range []string{"abc", "", "-1", "2", "1x"} {
-		if got, ok := pickTitle(input, titles); ok {
-			t.Errorf("pickTitle(%q) = %v", input, got)
-		}
-	}
-	if got, ok := pickTitle("1", titles); !ok || got != titles[1] {
-		t.Errorf("pickTitle(1) = %v, %v", got, ok)
 	}
 }
 

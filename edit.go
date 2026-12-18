@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/danielmichaels/zet-cmd/internal/term"
+	"github.com/ktr0731/go-fuzzyfinder"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -39,42 +41,75 @@ func editorCommand() ([]string, error) {
 	return parts, nil
 }
 
-// searchScanner searches for zet notes matching the provided search term, displays matching results,
-// and prompts the user to select a specific zet note. It updates the Zet struct with the selected
-// note's path and title. If no matching notes are found or an invalid selection is made, the program exits.
-func (z *Zet) searchScanner(query string) error {
-	titles, err := z.allTitles()
-	if err != nil {
-		return err
+func resolveID(search string) (string, error) {
+	if zetPattern.MatchString(search) {
+		if err := new(Zet).ChangeDir(Repo); err != nil {
+			return "", err
+		}
+		return search, nil
 	}
-	results := z.SearchTitles(query, titles)
+	notes, err := loadNotes()
+	if err != nil {
+		return "", err
+	}
+	find := FindCmd{}
+	if search != "" {
+		find.Query = []string{search}
+	}
+	results, err := find.search(notes)
+	if err != nil {
+		return "", err
+	}
 	if len(results) == 0 {
-		fmt.Printf("No entries found for %q\n", query)
+		fmt.Printf("No entries found for %q\n", search)
 		os.Exit(0)
 	}
-	for i, t := range results {
-		fmt.Printf("%d) %s %s\n", i, t.Id, t.Title)
-	}
-	prompt := term.Prompt("#> ")
-	if prompt == "" {
+	choice, ok := selectNote(results)
+	if !ok {
 		fmt.Println("exiting. did not provide valid entry.")
 		os.Exit(0)
 	}
-
-	choice, ok := pickTitle(prompt, results)
-	if !ok {
-		fmt.Println("Key entered does not match, or zet could not be found")
-		os.Exit(0)
-	}
-	z.Path = choice.Id
-	z.Title = choice.Title
-	return nil
+	return choice.ID, nil
 }
 
-func pickTitle(input string, titles []Title) (Title, bool) {
-	i, err := strconv.Atoi(strings.TrimSpace(input))
-	if err != nil || i < 0 || i >= len(titles) {
-		return Title{}, false
+func selectNote(notes []Note) (Note, bool) {
+	if term.CanPrompt() {
+		newest := slices.Clone(notes)
+		slices.Reverse(newest)
+		i, err := fuzzyfinder.Find(newest,
+			func(i int) string { return pickerLabel(newest[i]) },
+			fuzzyfinder.WithPreviewWindow(func(i, _, _ int) string {
+				if i < 0 {
+					return ""
+				}
+				return strings.ReplaceAll(newest[i].text, "\t", "    ")
+			}),
+		)
+		if err == nil {
+			return newest[i], true
+		}
+		if errors.Is(err, fuzzyfinder.ErrAbort) {
+			return Note{}, false
+		}
 	}
-	return titles[i], true
+	for i, n := range notes {
+		fmt.Printf("%d) %s %s\n", i, n.ID, n.Title)
+	}
+	return pickNote(term.Prompt("#> "), notes)
+}
+
+func pickerLabel(n Note) string {
+	label := n.ID + " " + n.Title
+	for _, tag := range n.Tags {
+		label += " #" + tag
+	}
+	return label
+}
+
+func pickNote(input string, notes []Note) (Note, bool) {
+	i, err := strconv.Atoi(strings.TrimSpace(input))
+	if err != nil || i < 0 || i >= len(notes) {
+		return Note{}, false
+	}
+	return notes[i], true
 }

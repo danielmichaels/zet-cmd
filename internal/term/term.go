@@ -46,8 +46,16 @@ func Prompt(form string, args ...any) string {
 // DetectInteractive returns true if the output is to an interactive
 // terminal (not piped in any way).
 func DetectInteractive() bool {
-	f, _ := os.Stdout.Stat()
-	return f.Mode()&os.ModeCharDevice != 0
+	return isTerminal(os.Stdout)
+}
+
+func CanPrompt() bool {
+	return isTerminal(os.Stdin) && isTerminal(os.Stdout)
+}
+
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // Read reads a single line of input and chomps the \r?\n.

@@ -10,14 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"github.com/danielmichaels/zet-cmd/internal/term"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 )
 
 const zetWordWrap = 73
@@ -42,18 +40,14 @@ type Zet struct {
 	Path  string
 }
 
-func (z *Zet) render(zet string) error {
+func render(text string) error {
 	r, err := glamour.NewTermRenderer(
 		glamour.WithStandardStyle(renderStyle()), glamour.WithWordWrap(zetWordWrap),
 	)
 	if err != nil {
 		return err
 	}
-	c, err := os.ReadFile(z.GetReadme(filepath.Join(Repo, zet)))
-	if err != nil {
-		return err
-	}
-	out, err := r.Render(string(c))
+	out, err := r.Render(text)
 	if err != nil {
 		return err
 	}
@@ -71,113 +65,9 @@ func renderStyle() string {
 	return styles.LightStyle
 }
 
-func (z *Zet) repoZets() ([]string, error) {
-	if err := z.ChangeDir(Repo); err != nil {
-		return nil, err
-	}
-	return z.ReadDir(".")
-}
-
-func (z *Zet) allTitles() ([]Title, error) {
-	files, err := z.repoZets()
-	if err != nil {
-		return nil, err
-	}
-	return z.FindTitles(files)
-}
-
-// FindTags takes a tag and array of files and then searches the files for the
-// tag. Any matches are returned as a slice of Title structs containing the
-// Id and Title of the file with the match.
-func (z *Zet) FindTags(tag string, files []string) ([]Title, error) {
-	var matches []string
-	for _, f := range files {
-		z.Path = f
-		hit, err := z.SearchTags(tag)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if hit {
-			matches = append(matches, f)
-		}
-	}
-	return z.FindTitles(matches)
-}
-
-// Title holds the id and title for a given Zet when searching the filesystem
-type Title struct {
-	Id    string
-	Title string
-}
-
-// FindTitles searches through a slice of files inspecting the title (in Zet
-// parlance this is the first line of a Readme) and returns a slice of Title
-func (z *Zet) FindTitles(files []string) ([]Title, error) {
-	var titles []Title
-	for _, f := range files {
-		z.Path = f
-		err := z.GetTitle()
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		titles = append(titles, Title{Id: f, Title: z.Title})
-	}
-	return titles, nil
-}
-
-// SearchTitles searches through a slice of Title for any matching query element.
-// The search ignores case and will match partials within a string.
-func (z *Zet) SearchTitles(query string, titles []Title) []Title {
-	query = strings.ToLower(query)
-	var results []Title
-	for _, t := range titles {
-		if strings.Contains(strings.ToLower(t.Title), query) {
-			results = append(results, t)
-		}
-	}
-	return results
-}
-
 // GetReadme returns a filepath with README.md appended using a filepath join. This
 // is used to retrieve the full path to the README.md being written to or read from.
 func (z *Zet) GetReadme(path string) string { return filepath.Join(path, "README.md") }
-
-// SearchTags reports whether the Zet contains the whole tag, ignoring case.
-func (z *Zet) SearchTags(tag string) (bool, error) {
-	c, err := os.ReadFile(z.GetReadme(z.Path))
-	if err != nil {
-		return false, err
-	}
-	want := "#" + strings.TrimPrefix(tag, "#")
-	words := strings.FieldsFunc(string(c), func(r rune) bool {
-		return unicode.IsSpace(r) || r == ','
-	})
-	for _, w := range words {
-		if strings.EqualFold(w, want) || strings.EqualFold(strings.Trim(w, "()[].;:!?*_`\"'"), want) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// GetTitle inspects the Zet README.md from the z.Path and retrieves the
-// h1 title. This ensures that the title is up-to-date as it may have been
-// altered after its initial creation.
-func (z *Zet) GetTitle() error {
-	c, err := os.ReadFile(z.GetReadme(z.Path))
-	if err != nil {
-		return err
-	}
-	line, _, _ := strings.Cut(string(c), "\n")
-	z.Title = strings.TrimSpace(strings.TrimLeft(line, "#"))
-	return nil
-}
 
 func validateTitle(title string) error {
 	if strings.Contains(title, "/") {
@@ -306,5 +196,5 @@ func (z *Zet) CheckZetConfig() error {
 // suffix that has the added advantage of being chronologically sortable
 // and more readable than the epoch.
 func Isosec() string {
-	return time.Now().UTC().Format("20060102150405")
+	return time.Now().UTC().Format(isosecLayout)
 }
