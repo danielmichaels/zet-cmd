@@ -1,80 +1,59 @@
 package zet
 
 import (
+	"errors"
 	"fmt"
 	"github.com/danielmichaels/zet-cmd/internal/term"
 	"os"
-	"path/filepath"
+	"os/exec"
 	"strconv"
+	"strings"
 )
 
-// Found represents a search result for a zet note, containing its index, ID, and title.
-type Found struct {
-	Index int
-	Id    string
-	Title string
+func (z *Zet) editAndCommit(zet string) error {
+	editor, err := editorCommand()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(zet); err != nil {
+		return fmt.Errorf("zet %q not found: %w", zet, err)
+	}
+	z.Path = zet
+	if err := term.Exec(append(editor, z.GetReadme(zet))...); err != nil {
+		return err
+	}
+	return z.scanAndCommit(zet)
 }
 
-// openZetForEdit opens the README.md file of a specified zet note for editing using the configured editor.
-func (z *Zet) openZetForEdit(zet string) error {
-	file := filepath.Join(zet, "README.md")
-	err := term.Exec(Editor, file)
-	if err != nil {
-		return err
+func editorCommand() ([]string, error) {
+	if _, err := exec.LookPath(Editor); err == nil {
+		return []string{Editor}, nil
 	}
-	return nil
-}
-func (z *Zet) edit(args ...string) error {
-	err := z.searchScanner(args[0])
-	if err != nil {
-		return err
+	parts := strings.Fields(Editor)
+	if len(parts) == 0 {
+		return nil, errors.New("EDITOR is not set")
 	}
-	err = z.openZetForEdit(z.Path)
-	if err != nil {
-		return err
+	if _, err := exec.LookPath(parts[0]); err != nil {
+		return nil, fmt.Errorf("EDITOR cannot be run: %w", err)
 	}
-	err = z.scanAndCommit(z.Path)
-	if err != nil {
-		return err
-	}
-	return nil
+	return parts, nil
 }
 
 // searchScanner searches for zet notes matching the provided search term, displays matching results,
 // and prompts the user to select a specific zet note. It updates the Zet struct with the selected
 // note's path and title. If no matching notes are found or an invalid selection is made, the program exits.
-func (z *Zet) searchScanner(args ...string) error {
-	err := z.ChangeDir(Repo)
+func (z *Zet) searchScanner(query string) error {
+	titles, err := z.allTitles()
 	if err != nil {
 		return err
 	}
-	dir, _ := os.Getwd()
-	files, err := z.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	titles, err := z.FindTitles(files)
-	if err != nil {
-		return err
-	}
-	results, err := z.SearchTitles(args[0], titles)
-	if err != nil {
-		return err
-	}
-	var ff []Found
-	for idx, v := range results {
-		var f Found
-		f.Index = idx
-		f.Id = v.Id
-		f.Title = v.Title
-		ff = append(ff, f)
-	}
-	if len(ff) == 0 {
-		fmt.Printf("No entries found for %q\n", args[0])
+	results := z.SearchTitles(query, titles)
+	if len(results) == 0 {
+		fmt.Printf("No entries found for %q\n", query)
 		os.Exit(0)
 	}
-	for _, k := range ff {
-		fmt.Printf("%d) %s %s\n", k.Index, k.Id, k.Title)
+	for i, t := range results {
+		fmt.Printf("%d) %s %s\n", i, t.Id, t.Title)
 	}
 	prompt := term.Prompt("#> ")
 	if prompt == "" {
@@ -82,18 +61,20 @@ func (z *Zet) searchScanner(args ...string) error {
 		os.Exit(0)
 	}
 
-	s, _ := strconv.Atoi(prompt)
-	var zet string
-	for _, k := range ff {
-		if s == k.Index {
-			zet = k.Id
-			z.Path = k.Id
-			z.Title = k.Title
-		}
-	}
-	if zet == "" {
+	choice, ok := pickTitle(prompt, results)
+	if !ok {
 		fmt.Println("Key entered does not match, or zet could not be found")
 		os.Exit(0)
 	}
+	z.Path = choice.Id
+	z.Title = choice.Title
 	return nil
+}
+
+func pickTitle(input string, titles []Title) (Title, bool) {
+	i, err := strconv.Atoi(strings.TrimSpace(input))
+	if err != nil || i < 0 || i >= len(titles) {
+		return Title{}, false
+	}
+	return titles[i], true
 }
