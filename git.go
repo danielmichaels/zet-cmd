@@ -6,6 +6,7 @@ import (
 	"github.com/danielmichaels/zet-cmd/internal/term"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type GitCmd struct {
@@ -41,29 +42,34 @@ func (z *Zet) scanAndCommit(zet string) error {
 // AddCommitPullPush is a helper method which flows through a Git workflow
 // and is called often in Commands such as `create` and `edit`.
 func (z *Zet) AddCommitPullPush() error {
-	if err := z.GetTitle(); err != nil {
+	note, err := loadNote(filepath.Base(z.Path))
+	if err != nil {
 		return fmt.Errorf("failed to ascertain zet title: %w", err)
 	}
-	if err := validateTitle(z.Title); err != nil {
-		return fmt.Errorf("zet saved but not committed, fix it with `zet edit search %s`: %w", filepath.Base(z.Path), err)
+	if err := validateTitle(note.Title); err != nil {
+		return fmt.Errorf("zet saved but not committed, fix it with `zet edit search %s`: %w", note.ID, err)
 	}
-	if err := z.commitPath(); err != nil {
+	if err := z.commitZet(note.ID, note.Title); err != nil {
 		return err
 	}
 	return z.pullPush()
 }
 
-func (z *Zet) commitPath() error {
-	if z.Title == "" {
-		z.Title = filepath.Base(z.Path)
+func (z *Zet) commitZet(id, title string) error {
+	if title == "" {
+		title = id
 	}
-	if err := z.Add(); err != nil {
+	if err := z.Add(id); err != nil {
 		return fmt.Errorf("failed to add files to git: %w", err)
 	}
-	if err := z.Commit(); err != nil {
+	if err := z.Commit(id, title); err != nil {
 		return fmt.Errorf("failed to commit files to git: %w", err)
 	}
 	return nil
+}
+
+func deleteTitle(id, title string) string {
+	return strings.TrimSpace("Delete " + id + " " + title)
 }
 
 func (z *Zet) pullPush() error {
@@ -99,25 +105,25 @@ func (z *Zet) Pull() error {
 	return term.Exec("git", "pull", "-q", "--rebase", "--autostash")
 }
 
-// Add stages all files in the Zet's path to the git repository by changing to the repository directory
+// Add stages all files in the given zet to the git repository by changing to the repository directory
 // and executing a git add command with the all (-A) flag.
-func (z *Zet) Add() error {
+func (z *Zet) Add(id string) error {
 	if err := z.ChangeDir(Repo); err != nil {
 		return err
 	}
-	return term.Exec("git", "add", "-A", "--", z.Path)
+	return term.Exec("git", "add", "-A", "--", id)
 }
 
-// Commit commits only the changes under the Zet's path with the Zet's title as the commit message.
+// Commit commits only the changes in the given zet with its title as the commit message.
 // It changes the current directory to the repository, executes a git commit command, and prints a confirmation message.
-func (z *Zet) Commit() error {
+func (z *Zet) Commit(id, title string) error {
 	if err := z.ChangeDir(Repo); err != nil {
 		return err
 	}
-	if err := term.Exec("git", "commit", "-m", z.Title, "--", z.Path); err != nil {
+	if err := term.Exec("git", "commit", "-m", title, "--", id); err != nil {
 		return err
 	}
-	fmt.Printf("Committed %q\n", z.Title)
+	fmt.Printf("Committed %q\n", title)
 	return nil
 }
 

@@ -1,10 +1,12 @@
 package zet
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -128,10 +130,7 @@ func countTags(notes []Note) []TagCount {
 		counts = append(counts, TagCount{tag, count})
 	}
 	slices.SortFunc(counts, func(a, b TagCount) int {
-		if a.Count != b.Count {
-			return b.Count - a.Count
-		}
-		return strings.Compare(a.Tag, b.Tag)
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Tag, b.Tag))
 	})
 	return counts
 }
@@ -170,13 +169,9 @@ func printMatches(matches []Match) {
 	for _, m := range matches {
 		lines[m.Line] = ":" + m.Text
 	}
-	numbers := make([]int, 0, len(lines))
-	for number := range lines {
-		numbers = append(numbers, number)
-	}
-	slices.Sort(numbers)
+	numbers := slices.Sorted(maps.Keys(lines))
+	withContext := len(lines) > len(matches)
 	for i, number := range numbers {
-		withContext := len(lines) > len(matches)
 		if withContext && i > 0 && number > numbers[i-1]+1 {
 			fmt.Println("  --")
 		}

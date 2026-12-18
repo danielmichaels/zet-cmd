@@ -38,7 +38,7 @@ func (c *SyncCmd) Run() error {
 		}
 		titles[i] = note.Title
 		if _, err := os.Stat(id); errors.Is(err, fs.ErrNotExist) {
-			titles[i] = "Delete " + id
+			titles[i] = deleteTitle(id, "")
 		}
 		if err := validateTitle(titles[i]); err != nil {
 			invalid = append(invalid, fmt.Errorf("fix with `zet edit search %s`: %w", id, err))
@@ -53,7 +53,7 @@ func (c *SyncCmd) Run() error {
 		return nil
 	}
 	for i, id := range ids {
-		if err := (&Zet{Path: id, Title: titles[i]}).commitPath(); err != nil {
+		if err := z.commitZet(id, titles[i]); err != nil {
 			return err
 		}
 	}
@@ -84,11 +84,11 @@ func (c *DeleteCmd) Run() error {
 	if err != nil {
 		return err
 	}
-	uncommitted, err := uncommittedZets()
+	uncommitted, err := uncommittedZets(c.ID)
 	if err != nil {
 		return err
 	}
-	if slices.Contains(uncommitted, c.ID) {
+	if len(uncommitted) > 0 {
 		fmt.Println("This zet has uncommitted changes that cannot be recovered.")
 	}
 	if !c.Yes && term.Prompt("Delete %s %q? (y/N) ", c.ID, note.Title) != "y" {
@@ -102,16 +102,15 @@ func (c *DeleteCmd) Run() error {
 		fmt.Printf("Deleted %q\n", c.ID)
 		return nil
 	}
-	z.Path = c.ID
-	z.Title = strings.TrimSpace("Delete " + c.ID + " " + note.Title)
-	if err := z.commitPath(); err != nil {
+	if err := z.commitZet(c.ID, deleteTitle(c.ID, note.Title)); err != nil {
 		return err
 	}
 	return z.pullPush()
 }
 
-func uncommittedZets() ([]string, error) {
-	out, err := gitOutput("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+func uncommittedZets(paths ...string) ([]string, error) {
+	args := []string{"status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--"}
+	out, err := gitOutput(append(args, paths...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -121,12 +120,12 @@ func uncommittedZets() ([]string, error) {
 			continue
 		}
 		id, _, nested := strings.Cut(entry[3:], "/")
-		if nested && zetPattern.MatchString(id) && !slices.Contains(ids, id) {
+		if nested && zetPattern.MatchString(id) {
 			ids = append(ids, id)
 		}
 	}
 	slices.Sort(ids)
-	return ids, nil
+	return slices.Compact(ids), nil
 }
 
 func gitOutput(args ...string) (string, error) {

@@ -69,18 +69,6 @@ func renderStyle() string {
 // is used to retrieve the full path to the README.md being written to or read from.
 func (z *Zet) GetReadme(path string) string { return filepath.Join(path, "README.md") }
 
-// GetTitle inspects the Zet README.md from the z.Path and retrieves the
-// h1 title. This ensures that the title is up-to-date as it may have been
-// altered after its initial creation.
-func (z *Zet) GetTitle() error {
-	c, err := os.ReadFile(z.GetReadme(z.Path))
-	if err != nil {
-		return err
-	}
-	z.Title = parseTitle(string(c))
-	return nil
-}
-
 func validateTitle(title string) error {
 	if strings.Contains(title, "/") {
 		return fmt.Errorf("title %q cannot contain %q", title, "/")

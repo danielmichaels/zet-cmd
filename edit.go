@@ -43,7 +43,10 @@ func editorCommand() ([]string, error) {
 
 func resolveID(search string) (string, error) {
 	if zetPattern.MatchString(search) {
-		return search, new(Zet).ChangeDir(Repo)
+		if err := new(Zet).ChangeDir(Repo); err != nil {
+			return "", err
+		}
+		return search, nil
 	}
 	notes, err := loadNotes()
 	if err != nil {

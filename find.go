@@ -1,6 +1,7 @@
 package zet
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -76,13 +77,13 @@ func (c *FindCmd) search(notes []Note) ([]Note, error) {
 		results = append(results, n)
 	}
 	slices.SortStableFunc(results, func(a, b Note) int {
-		switch {
-		case c.Sort == "relevance" && a.score != b.score:
-			return b.score - a.score
-		case c.Sort == "relevance" || c.Sort == "newest":
-			return strings.Compare(b.ID, a.ID)
+		switch c.Sort {
+		case "relevance":
+			return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(b.ID, a.ID))
+		case "newest":
+			return cmp.Compare(b.ID, a.ID)
 		default:
-			return strings.Compare(a.ID, b.ID)
+			return cmp.Compare(a.ID, b.ID)
 		}
 	})
 	if c.Limit > 0 && len(results) > c.Limit {
@@ -111,37 +112,36 @@ func (c *FindCmd) match(n *Note, terms []*regexp.Regexp) bool {
 		return true
 	}
 	const titleWeight, maxBodyScore = 10, 9
-	lines := strings.Split(n.text, "\n")
-	hitLines := map[int]bool{}
+	var lines []string
+	if c.Body {
+		lines = strings.Split(n.text, "\n")
+	}
+	matched := make([]bool, len(lines))
 	hits := 0
 	for _, term := range terms {
-		hit := term.MatchString(n.Title)
-		if hit {
-			n.score += titleWeight
-		}
-		if c.Body {
-			bodyHits := 0
-			for i, line := range lines[1:] {
-				if term.MatchString(line) {
-					hit = true
-					hitLines[i+1] = true
-					bodyHits++
-				}
+		score := 0
+		for i := 1; i < len(lines); i++ {
+			if term.MatchString(lines[i]) {
+				matched[i] = true
+				score = min(score+1, maxBodyScore)
 			}
-			n.score += min(bodyHits, maxBodyScore)
 		}
-		if hit {
+		if term.MatchString(n.Title) {
+			score += titleWeight
+		}
+		if score > 0 {
 			hits++
 		}
+		n.score += score
 	}
 	if hits == 0 || (!c.Any && hits < len(terms)) {
 		return false
 	}
-	for i := range lines {
-		if hitLines[i] {
+	for i, line := range lines {
+		if matched[i] {
 			n.Matches = append(n.Matches, Match{
 				Line:   i + 1,
-				Text:   strings.TrimRight(lines[i], "\r"),
+				Text:   strings.TrimRight(line, "\r"),
 				Before: lines[max(0, i-c.Context):i],
 				After:  lines[i+1 : min(len(lines), i+1+c.Context)],
 			})
