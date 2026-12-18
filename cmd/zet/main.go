@@ -36,12 +36,8 @@ type CLI struct {
 }
 
 func run() error {
-	ver := version.Get()
-	if ver == "unavailable" {
-		ver = "development"
-	}
 	cli := CLI{
-		Version: VersionFlag(ver),
+		Version: VersionFlag(version.Get()),
 	}
 	// Display help if no args are provided instead of an error message
 	if len(os.Args) < 2 {
