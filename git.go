@@ -32,7 +32,7 @@ func (c *GitCmd) Run() error {
 // and pushes the commit if they accept.
 func (z *Zet) scanAndCommit(zet string) error {
 	if term.Prompt("Commit? (y/N) ") != "y" {
-		fmt.Printf("%q not commited but modified\n", zet)
+		fmt.Printf("%q not committed, run `zet sync` to publish it later\n", zet)
 		os.Exit(0)
 	}
 	return z.AddCommitPullPush()
@@ -47,6 +47,13 @@ func (z *Zet) AddCommitPullPush() error {
 	if err := validateTitle(z.Title); err != nil {
 		return fmt.Errorf("zet saved but not committed, fix it with `zet edit search %s`: %w", filepath.Base(z.Path), err)
 	}
+	if err := z.commitPath(); err != nil {
+		return err
+	}
+	return z.pullPush()
+}
+
+func (z *Zet) commitPath() error {
 	if z.Title == "" {
 		z.Title = filepath.Base(z.Path)
 	}
@@ -56,11 +63,15 @@ func (z *Zet) AddCommitPullPush() error {
 	if err := z.Commit(); err != nil {
 		return fmt.Errorf("failed to commit files to git: %w", err)
 	}
+	return nil
+}
+
+func (z *Zet) pullPush() error {
 	if err := z.Pull(); err != nil {
-		return fmt.Errorf("zet is committed locally but failed to pull from git remote: %w", err)
+		return fmt.Errorf("changes are committed locally but failed to pull from git remote: %w", err)
 	}
 	if err := z.Push(); err != nil {
-		return fmt.Errorf("zet is committed locally but failed to push to git remote: %w", err)
+		return fmt.Errorf("changes are committed locally but failed to push to git remote: %w", err)
 	}
 	return nil
 }

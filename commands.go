@@ -1,6 +1,7 @@
 package zet
 
 import (
+	"errors"
 	"fmt"
 )
 
@@ -30,16 +31,20 @@ func (c *CreateCmd) Run() error {
 type LastCmd struct{}
 
 func (c *LastCmd) Run() error {
-	z := new(Zet)
-	if err := z.ChangeDir(Repo); err != nil {
-		return err
-	}
-	last, err := z.Last()
+	last, err := lastID()
 	if err != nil {
 		return err
 	}
 	fmt.Print(last)
 	return nil
+}
+
+func lastID() (string, error) {
+	z := new(Zet)
+	if err := z.ChangeDir(Repo); err != nil {
+		return "", err
+	}
+	return z.Last()
 }
 
 type EditCmd struct {
@@ -48,111 +53,124 @@ type EditCmd struct {
 }
 
 type EditSearchCmd struct {
-	Search string `arg:"" help:"Search for a zet note"`
+	Search string `arg:"" optional:"" help:"Title text or isosec of a zet. Omit to pick from every zet"`
 }
 
 func (c *EditSearchCmd) Run() error {
-	z := new(Zet)
-	if !zetPattern.MatchString(c.Search) {
-		if err := z.searchScanner(c.Search); err != nil {
-			return err
-		}
-		return z.editAndCommit(z.Path)
-	}
-	if err := z.ChangeDir(Repo); err != nil {
+	id, err := resolveID(c.Search)
+	if err != nil {
 		return err
 	}
-	return z.editAndCommit(c.Search)
+	return new(Zet).editAndCommit(id)
 }
 
 type EditLastCmd struct{}
 
 func (c *EditLastCmd) Run() error {
-	z := new(Zet)
-	if err := z.ChangeDir(Repo); err != nil {
-		return err
-	}
-	last, err := z.Last()
+	last, err := lastID()
 	if err != nil {
 		return err
 	}
-	return z.editAndCommit(last)
-}
-
-type FindCmd struct {
-	Query string `arg:"" help:"Query to search"`
-}
-
-func (c *FindCmd) Run() error {
-	z := new(Zet)
-	titles, err := z.allTitles()
-	if err != nil {
-		return err
-	}
-	printTitles(z.SearchTitles(c.Query, titles))
-	return nil
+	return new(Zet).editAndCommit(last)
 }
 
 type TagsCmd struct {
-	Query string `arg:"" help:"Query to search"`
+	Query string `arg:"" optional:"" help:"Tag to look up. Omit to list every tag with its number of zets"`
+	JSON  bool   `name:"json" help:"Print JSON"`
 }
 
 func (c *TagsCmd) Run() error {
-	z := new(Zet)
-	files, err := z.repoZets()
+	notes, err := loadNotes()
 	if err != nil {
 		return err
 	}
-	titles, err := z.FindTags(c.Query, files)
-	if err != nil {
-		return err
+	if c.Query != "" {
+		results, err := (&FindCmd{Tag: []string{c.Query}}).search(notes)
+		if err != nil {
+			return err
+		}
+		return printNotes(results, c.JSON)
 	}
-	printTitles(titles)
+	counts := countTags(notes)
+	if c.JSON {
+		return printJSON(counts)
+	}
+	for _, t := range counts {
+		fmt.Printf("%4d %s\n", t.Count, t.Tag)
+	}
 	return nil
 }
 
 type ViewCmd struct {
 	Search ViewSearchCmd `cmd:"" help:"View a zet by searching for strings or isosec e.g. 20220424000235"`
-	All    ViewAllCmd    `cmd:"" help:"View all zets"`
+	Last   ViewLastCmd   `cmd:"" help:"View the most recent zet"`
+	All    ViewAllCmd    `cmd:"" help:"List all zets"`
 }
 
-type ViewSearchCmd struct {
-	Search string `arg:"" help:"View a zet by searching for strings or isosec e.g. 20220424000235"`
+type ViewFormat struct {
+	JSON bool `name:"json" xor:"format" help:"Print JSON, including the full text"`
+	Raw  bool `xor:"format" help:"Print the markdown without rendering it"`
 }
 
-func (c *ViewSearchCmd) Run() error {
-	z := new(Zet)
-	if !zetPattern.MatchString(c.Search) {
-		if err := z.searchScanner(c.Search); err != nil {
-			return err
-		}
-		return z.render(z.Path)
-	}
-	if err := z.ChangeDir(Repo); err != nil {
-		return err
-	}
-	return z.render(c.Search)
-}
-
-type ViewAllCmd struct{}
-
-func (c *ViewAllCmd) Run() error {
-	titles, err := new(Zet).allTitles()
+func (f ViewFormat) show(id string) error {
+	note, err := loadNote(id)
 	if err != nil {
 		return err
 	}
-	printTitles(titles)
-	return nil
+	switch {
+	case f.JSON:
+		note.Content = note.text
+		return printJSON(note)
+	case f.Raw:
+		fmt.Print(note.text)
+		return nil
+	default:
+		return render(note.text)
+	}
+}
+
+type ViewSearchCmd struct {
+	ViewFormat
+	Search string `arg:"" optional:"" help:"Title text or isosec of a zet. Omit to pick from every zet"`
+}
+
+func (c *ViewSearchCmd) Run() error {
+	if (c.JSON || c.Raw) && !zetPattern.MatchString(c.Search) {
+		return errors.New("--json and --raw need an isosec, use `zet find` to look one up")
+	}
+	id, err := resolveID(c.Search)
+	if err != nil {
+		return err
+	}
+	return c.show(id)
+}
+
+type ViewLastCmd struct {
+	ViewFormat
+}
+
+func (c *ViewLastCmd) Run() error {
+	last, err := lastID()
+	if err != nil {
+		return err
+	}
+	return c.show(last)
+}
+
+type ViewAllCmd struct {
+	JSON bool `name:"json" help:"Print JSON"`
+}
+
+func (c *ViewAllCmd) Run() error {
+	notes, err := loadNotes()
+	if err != nil {
+		return err
+	}
+	return printNotes(notes, c.JSON)
 }
 
 type CheckCmd struct{}
 
 func (c *CheckCmd) Run() error {
 	return new(Zet).CheckZetConfig()
-}
-
-func printTitles(titles []Title) {
-	for _, t := range titles {
-		fmt.Println(t.Id, t.Title)
-	}
 }

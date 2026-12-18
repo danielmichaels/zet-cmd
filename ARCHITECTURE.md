@@ -41,6 +41,4 @@ Tags are used for quicker searching. Terminal tools and github do well searching
 ## Notes
 Todo:
 
-- Git Pull the repo (incase it gets out of sync)
-- Delete zet (saves needing to do it in browser or using `git`)
-- Search tags
+- Links between zets
