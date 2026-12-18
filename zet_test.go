@@ -325,3 +325,32 @@ func TestLastFailsWithoutZets(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+func TestCreateRejectsSlashInTitle(t *testing.T) {
+	newRepo(t)
+	if err := (&CreateCmd{Title: "Go database/sql tips"}).Run(); err == nil {
+		t.Fatal("expected an error")
+	}
+	if got := git(t, Repo, "status", "--short"); got != "" {
+		t.Errorf("status = %q", got)
+	}
+}
+
+func TestCommitRejectsSlashAddedInEditor(t *testing.T) {
+	remote := newRepo(t)
+	setEditor(t, `printf '# Install/upgrade\n\na/b\n' > "$1"`, "")
+	err := (&EditSearchCmd{Search: alphaID}).Run()
+	if err == nil || !strings.Contains(err.Error(), "zet edit search "+alphaID) {
+		t.Fatalf("err = %v, want the command to fix the title", err)
+	}
+	if got := git(t, remote, "log", "-1", "--format=%s", "main"); got != "init" {
+		t.Errorf("pushed %q", got)
+	}
+
+	setEditor(t, `printf '# Install and upgrade\n\na/b\n' > "$1"`, "")
+	setInput(t, "y\n")
+	if err := (&EditSearchCmd{Search: alphaID}).Run(); err != nil {
+		t.Fatal(err)
+	}
+	assertPushed(t, remote, "Install and upgrade", alphaID+"/README.md")
+}

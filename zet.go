@@ -179,6 +179,13 @@ func (z *Zet) GetTitle() error {
 	return nil
 }
 
+func validateTitle(title string) error {
+	if strings.Contains(title, "/") {
+		return fmt.Errorf("title %q cannot contain %q", title, "/")
+	}
+	return nil
+}
+
 // CreateReadme builds the zet README.md file structure, sets the permissions
 // and the path to the file on a Zet struct.
 func (z *Zet) CreateReadme(path string) error {

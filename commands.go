@@ -9,6 +9,9 @@ type CreateCmd struct {
 }
 
 func (c *CreateCmd) Run() error {
+	if err := validateTitle(c.Title); err != nil {
+		return err
+	}
 	z := Zet{Title: c.Title}
 	if _, err := editorCommand(); err != nil {
 		return err

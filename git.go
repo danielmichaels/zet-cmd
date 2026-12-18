@@ -44,6 +44,9 @@ func (z *Zet) AddCommitPullPush() error {
 	if err := z.GetTitle(); err != nil {
 		return fmt.Errorf("failed to ascertain zet title: %w", err)
 	}
+	if err := validateTitle(z.Title); err != nil {
+		return fmt.Errorf("zet saved but not committed, fix it with `zet edit search %s`: %w", filepath.Base(z.Path), err)
+	}
 	if z.Title == "" {
 		z.Title = filepath.Base(z.Path)
 	}
