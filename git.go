@@ -12,35 +12,19 @@ type GitCmd struct {
 }
 
 func (c *GitCmd) Run() error {
-	z := new(Zet)
-	err := z.ChangeDir(z.GetRepo())
-	if err != nil {
+	if err := new(Zet).ChangeDir(Repo); err != nil {
 		return err
 	}
-
-	var cmdArgs []string
 	switch c.Operation {
-	case "pull":
-		cmdArgs = []string{"git", "pull"}
-	case "status":
-		cmdArgs = []string{"git", "status"}
-	case "push":
-		cmdArgs = []string{"git", "push"}
-	case "log":
-		cmdArgs = []string{"git", "log"}
-	case "stash":
-		cmdArgs = []string{"git", "stash"}
+	case "pull", "status", "push", "log", "stash":
+		return term.Exec("git", c.Operation)
 	case "stash-pop":
-		cmdArgs = []string{"git", "stash", "pop"}
+		return term.Exec("git", "stash", "pop")
 	case "lazygit", "lg":
-		cmdArgs = []string{"lazygit"}
+		return term.Exec("lazygit")
 	default:
 		return errors.New("invalid git command")
 	}
-	if err := term.Exec(cmdArgs...); err != nil {
-		return err
-	}
-	return nil
 }
 
 // scanAndCommit checks that the user wants to commit their work to the VCS
@@ -50,36 +34,27 @@ func (z *Zet) scanAndCommit(zet string) error {
 		fmt.Printf("%q not commited but modified\n", zet)
 		os.Exit(0)
 	}
-	err := z.PullAddCommitPush()
-	if err != nil {
-		return err
-	}
-	return nil
+	return z.PullAddCommitPush()
 }
 
 // PullAddCommitPush is a helper method which flows through a Git workflow
 // and is called often in Commands such as `create` and `edit`.
 func (z *Zet) PullAddCommitPush() error {
 	if z.Title == "" {
-		err := z.GetTitle()
-		if err != nil {
+		if err := z.GetTitle(); err != nil {
 			return errors.New("failed to ascertain zet title")
 		}
 	}
-	err := z.Pull()
-	if err != nil {
+	if err := z.Pull(); err != nil {
 		return fmt.Errorf("failed to pull from git remote: %w", err)
 	}
-	err = z.Add()
-	if err != nil {
+	if err := z.Add(); err != nil {
 		return fmt.Errorf("failed to add files to git: %w", err)
 	}
-	err = z.Commit()
-	if err != nil {
+	if err := z.Commit(); err != nil {
 		return fmt.Errorf("failed to commit files to git: %w", err)
 	}
-	err = z.Push()
-	if err != nil {
+	if err := z.Push(); err != nil {
 		return fmt.Errorf("failed to push files to git: %w", err)
 	}
 	return nil
@@ -90,8 +65,7 @@ func (z *Zet) GitRemote() error {
 	if os.Getenv("GIT_REMOTE") != "" {
 		return nil
 	}
-	s := term.Out("git", "remote", "-v")
-	if s == "" {
+	if term.Out("git", "remote", "-v") == "" {
 		return errors.New("no git remote found")
 	}
 	return nil
@@ -100,44 +74,31 @@ func (z *Zet) GitRemote() error {
 // Pull changes the current directory to the repository, verifies the git remote, and pulls the latest changes
 // from the remote repository with quiet output.
 func (z *Zet) Pull() error {
-	err := z.ChangeDir(Repo)
-	if err != nil {
+	if err := z.ChangeDir(Repo); err != nil {
 		return err
 	}
-	err = z.GitRemote()
-	if err != nil {
+	if err := z.GitRemote(); err != nil {
 		return err
 	}
-	err = term.Exec("git", "pull", "-q")
-	if err != nil {
-		return err
-	}
-	return nil
+	return term.Exec("git", "pull", "-q")
 }
 
 // Add stages all files in the Zet's path to the git repository by changing to the repository directory
 // and executing a git add command with the all (-A) flag.
 func (z *Zet) Add() error {
-	err := z.ChangeDir(Repo)
-	if err != nil {
+	if err := z.ChangeDir(Repo); err != nil {
 		return err
 	}
-	err = term.Exec("git", "add", "-A", z.Path)
-	if err != nil {
-		return err
-	}
-	return nil
+	return term.Exec("git", "add", "-A", z.Path)
 }
 
 // Commit stages and commits the current changes in the Zet repository with the Zet's title as the commit message.
 // It changes the current directory to the repository, executes a git commit command, and prints a confirmation message.
 func (z *Zet) Commit() error {
-	err := z.ChangeDir(Repo)
-	if err != nil {
+	if err := z.ChangeDir(Repo); err != nil {
 		return err
 	}
-	err = term.Exec("git", "commit", "-m", z.Title)
-	if err != nil {
+	if err := term.Exec("git", "commit", "-m", z.Title); err != nil {
 		return err
 	}
 	fmt.Printf("Committed %q\n", z.Title)
@@ -147,17 +108,11 @@ func (z *Zet) Commit() error {
 // Push changes the current directory to the repository, verifies the git remote, and pushes the current branch
 // to the remote repository with quiet output.
 func (z *Zet) Push() error {
-	err := z.ChangeDir(Repo)
-	if err != nil {
+	if err := z.ChangeDir(Repo); err != nil {
 		return err
 	}
-	err = z.GitRemote()
-	if err != nil {
+	if err := z.GitRemote(); err != nil {
 		return err
 	}
-	err = term.Exec("git", "push", "--quiet")
-	if err != nil {
-		return err
-	}
-	return nil
+	return term.Exec("git", "push", "--quiet")
 }

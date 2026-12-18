@@ -5,9 +5,10 @@ package zet
 
 import (
 	"bufio"
-	"errors"
+	"charm.land/glamour/v2"
+	"charm.land/glamour/v2/styles"
+	"charm.land/lipgloss/v2"
 	"fmt"
-	"github.com/charmbracelet/glamour"
 	"github.com/danielmichaels/zet-cmd/internal/term"
 	"os"
 	"path/filepath"
@@ -16,10 +17,9 @@ import (
 	"time"
 )
 
-const (
-	zetRegex    = "^[0-9]{14,}$"
-	zetWordWrap = 73
-)
+const zetWordWrap = 73
+
+var zetPattern = regexp.MustCompile("^[0-9]{14,}$")
 
 var (
 	Pager       = os.Getenv("PAGER")
@@ -35,61 +35,70 @@ var (
 // Zet is the struct to hang methods from which are used to create, edit, find
 // and delete Zet's.
 type Zet struct {
-	Title  string
-	Path   string
-	Latest string
+	Title string
+	Path  string
 }
 
-func (z *Zet) render(arg string) error {
-	err := z.searchScanner(arg)
-	if err != nil {
-		return err
-	}
-	p := z.GetReadme(filepath.Join(Repo, z.Path))
+func (z *Zet) render(zet string) error {
 	r, err := glamour.NewTermRenderer(
-		glamour.WithAutoStyle(), glamour.WithWordWrap(zetWordWrap),
+		glamour.WithStandardStyle(renderStyle()), glamour.WithWordWrap(zetWordWrap),
 	)
 	if err != nil {
 		return err
 	}
-	c, err := os.ReadFile(p)
+	c, err := os.ReadFile(z.GetReadme(filepath.Join(Repo, zet)))
 	if err != nil {
 		return err
 	}
-
 	out, err := r.Render(string(c))
 	if err != nil {
 		return err
 	}
-	fmt.Print(out)
-	return nil
+	_, err = lipgloss.Print(out)
+	return err
+}
+
+func renderStyle() string {
+	if !term.DetectInteractive() {
+		return styles.NoTTYStyle
+	}
+	if lipgloss.HasDarkBackground(os.Stdin, os.Stdout) {
+		return styles.DarkStyle
+	}
+	return styles.LightStyle
+}
+
+func (z *Zet) repoZets() ([]string, error) {
+	if err := z.ChangeDir(Repo); err != nil {
+		return nil, err
+	}
+	return z.ReadDir(".")
+}
+
+func (z *Zet) allTitles() ([]Title, error) {
+	files, err := z.repoZets()
+	if err != nil {
+		return nil, err
+	}
+	return z.FindTitles(files)
 }
 
 // FindTags takes a tag and array of files and then searches the files for the
 // tag. Any matches are returned as a slice of Title structs containing the
 // Id and Title of the file with the match.
 func (z *Zet) FindTags(tag string, files []string) ([]Title, error) {
-	var titles []Title
-	for _, t := range files {
-		z.Path = t
-		tag, err := z.SearchTags(tag)
+	var matches []string
+	for _, f := range files {
+		z.Path = f
+		hit, err := z.SearchTags(tag)
 		if err != nil {
 			return nil, err
 		}
-		if !tag {
-			continue
+		if hit {
+			matches = append(matches, f)
 		}
-		err = z.GetTitle()
-		if err != nil {
-			return nil, err
-		}
-		title := Title{
-			Id:    t,
-			Title: z.Title,
-		}
-		titles = append(titles, title)
 	}
-	return titles, nil
+	return z.FindTitles(matches)
 }
 
 // Title holds the id and title for a given Zet when searching the filesystem
@@ -102,39 +111,27 @@ type Title struct {
 // parlance this is the first line of a Readme) and returns a slice of Title
 func (z *Zet) FindTitles(files []string) ([]Title, error) {
 	var titles []Title
-	for _, t := range files {
-		z.Path = t
-		err := z.GetTitle()
-		if err != nil {
+	for _, f := range files {
+		z.Path = f
+		if err := z.GetTitle(); err != nil {
 			return nil, err
 		}
-		title := Title{
-			Id:    t,
-			Title: z.Title,
-		}
-		titles = append(titles, title)
+		titles = append(titles, Title{Id: f, Title: z.Title})
 	}
 	return titles, nil
 }
 
 // SearchTitles searches through a slice of Title for any matching query element.
 // The search uses strings.Contains and will match partials within a string.
-func (z *Zet) SearchTitles(query string, titles []Title) ([]Title, error) {
+func (z *Zet) SearchTitles(query string, titles []Title) []Title {
 	var results []Title
-	for i, t := range titles {
-		if strings.Contains(strings.ToLower(titles[i].Title), query) {
-			r := Title{
-				Id:    t.Id,
-				Title: t.Title,
-			}
-			results = append(results, r)
+	for _, t := range titles {
+		if strings.Contains(strings.ToLower(t.Title), query) {
+			results = append(results, t)
 		}
 	}
-	return results, nil
+	return results
 }
-
-// GetRepo returns the GitRepo and RepoName as a filepath.
-func (z *Zet) GetRepo() string { return Repo }
 
 // GetReadme returns a filepath with README.md appended using a filepath join. This
 // is used to retrieve the full path to the README.md being written to or read from.
@@ -145,14 +142,11 @@ func (z *Zet) GetReadme(path string) string { return filepath.Join(path, "README
 func (z *Zet) SearchTags(tag string) (bool, error) {
 	reg := regexp.MustCompile(fmt.Sprintf("(#%s+)", tag))
 	f, _ := os.Open(z.GetReadme(z.Path))
-	defer func(f *os.File) {
-		_ = f.Close()
-	}(f)
+	defer func() { _ = f.Close() }()
 	s := bufio.NewScanner(f)
 	hit := false
 	for s.Scan() {
-		match := reg.MatchString(s.Text())
-		if match {
+		if reg.MatchString(s.Text()) {
 			hit = true
 		}
 	}
@@ -167,58 +161,19 @@ func (z *Zet) SearchTags(tag string) (bool, error) {
 // altered after its initial creation.
 func (z *Zet) GetTitle() error {
 	f, _ := os.Open(z.GetReadme(z.Path))
-	defer func(f *os.File) {
-		_ = f.Close()
-	}(f)
+	defer func() { _ = f.Close() }()
 	s := bufio.NewScanner(f)
-	var line int
-	for s.Scan() {
-		// only get first line and skip everything else
-		if line >= 1 {
-			break
-		}
-		t := strings.Replace(s.Text(), "#", "", -1)
-		t = strings.TrimSpace(t)
-		z.Title = t
-		line++
+	if s.Scan() {
+		z.Title = strings.TrimSpace(strings.ReplaceAll(s.Text(), "#", ""))
 	}
-	if err := s.Err(); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (z *Zet) GetZet(zet string) (string, error) {
-	r := regexp.MustCompile("^[0-9]{14,}$")
-	l := regexp.MustCompile("last")
-	switch {
-	case l.MatchString(zet):
-		err := z.ChangeDir(z.GetRepo())
-		if err != nil {
-			return "", err
-		}
-		l, err := z.Last()
-		if err != nil {
-			return "", err
-		}
-		return l, nil
-	case r.MatchString(zet):
-		err := z.ChangeDir(z.GetRepo())
-		if err != nil {
-			return "", err
-		}
-		return zet, nil
-	default:
-		return "", errors.New("invalid entry, or zet not found")
-	}
+	return s.Err()
 }
 
 // CreateReadme builds the zet README.md file structure, sets the permissions
 // and the path to the file on a Zet struct.
-func (z *Zet) CreateReadme(r Zet, path string) error {
-	f := []byte(fmt.Sprintf("# %s\n\n", z.Title))
-	err := os.WriteFile(r.GetReadme(path), f, 0664)
-	if err != nil {
+func (z *Zet) CreateReadme(path string) error {
+	f := fmt.Appendf(nil, "# %s\n\n", z.Title)
+	if err := os.WriteFile(z.GetReadme(path), f, 0664); err != nil {
 		return err
 	}
 	z.Path = path
@@ -227,18 +182,15 @@ func (z *Zet) CreateReadme(r Zet, path string) error {
 
 // ReadDir reads all files within a given path excluding the .git repo
 func (z *Zet) ReadDir(path string) ([]string, error) {
-	r := regexp.MustCompile(zetRegex)
-	var files []string
-	fileInfo, err := os.ReadDir(path)
+	entries, err := os.ReadDir(path)
 	if err != nil {
-		return files, err
+		return nil, err
 	}
-
-	for _, f := range fileInfo {
-		if !r.MatchString(f.Name()) {
-			continue
+	var files []string
+	for _, f := range entries {
+		if zetPattern.MatchString(f.Name()) {
+			files = append(files, f.Name())
 		}
-		files = append(files, f.Name())
 	}
 	return files, nil
 }
@@ -247,8 +199,7 @@ func (z *Zet) ReadDir(path string) ([]string, error) {
 // function to create the directory using the returned timestamp.
 func (z *Zet) CreateDir() (string, error) {
 	path := filepath.Join(Repo, Isosec())
-	err := mkdir(path)
-	if err != nil {
+	if err := os.MkdirAll(path, 0755); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -257,8 +208,7 @@ func (z *Zet) CreateDir() (string, error) {
 // ChangeDir must be called during any git operation otherwise the git command
 // cannot be called within the zet repo reliably
 func (z *Zet) ChangeDir(path string) error {
-	err := os.Chdir(path)
-	if err != nil {
+	if err := os.Chdir(path); err != nil {
 		return fmt.Errorf("file does not exist %q", path)
 	}
 	return nil
@@ -267,22 +217,17 @@ func (z *Zet) ChangeDir(path string) error {
 // Last inspects the Zet repo directories (Isosec folders) and returns the
 // most recent directory.
 func (z *Zet) Last() (string, error) {
-	files, _ := os.ReadDir(z.GetRepo())
-	r := regexp.MustCompile(zetRegex)
+	files, _ := z.ReadDir(Repo)
 	var last string
-	var newest int64 = 0
+	var newest int64
 	for _, f := range files {
-		if !r.MatchString(f.Name()) {
-			continue
-		}
-		fi, err := os.Stat(f.Name())
+		fi, err := os.Stat(f)
 		if err != nil {
 			return "", err
 		}
-		currTime := fi.ModTime().Unix()
-		if currTime > newest {
-			newest = currTime
-			last = f.Name()
+		if modified := fi.ModTime().Unix(); modified > newest {
+			newest = modified
+			last = f
 		}
 	}
 	// Set path on Zet now as its used everywhere
@@ -295,48 +240,46 @@ func (z *Zet) Last() (string, error) {
 // useful for debugging issues with the host system or failures for the exe
 // to commit to GitHub successfully.
 func (z *Zet) CheckZetConfig() error {
-	fmt.Println(term.U + term.Green + "Checking Zet Config" + term.Reset)
+	heading := func(color, text string) { fmt.Println(term.U + color + text + term.Reset) }
+	field := func(label, value string) { fmt.Println(term.Blue + label + term.Reset + value) }
+	failed := term.Red + "false" + term.Reset
+
+	heading(term.Green, "Checking Zet Config")
 	// System variables
-	fmt.Println(term.Blue + "Editor: " + term.Reset + Editor)
-	fmt.Println(term.Blue + "Pager: " + term.Reset + Pager)
+	field("Editor: ", Editor)
+	field("Pager: ", Pager)
 	// Git/Repo variables
-	fmt.Println(term.U + term.Yellow + "Repository Variables" + term.Reset)
-	fmt.Println(term.Blue + "RepoName: " + term.Reset + RepoName)
-	REPOS := os.Getenv("REPOS")
-	if REPOS == "" {
-		REPOS = term.Red + "Variable not set. Must point to the `zet` git repo locally." + term.Reset
+	heading(term.Yellow, "Repository Variables")
+	field("RepoName: ", RepoName)
+	repos := os.Getenv("REPOS")
+	if repos == "" {
+		repos = term.Red + "Variable not set. Must point to the `zet` git repo locally." + term.Reset
 	}
-	fmt.Println(term.Blue + "Repos Variable: " + term.Reset + REPOS)
-	fmt.Println(term.Blue + "GitUser: " + term.Reset + GitUser)
-	fmt.Println(term.Blue + "Repo: " + term.Reset + Repo)
-	fmt.Println(term.Blue + "System Zet Repo: " + term.Reset + z.GetRepo())
+	field("Repos Variable: ", repos)
+	field("GitUser: ", GitUser)
+	field("Repo: ", Repo)
+	field("System Zet Repo: ", Repo)
 	// Future use case info
-	fmt.Println(term.U + term.Yellow + "Utility Directories" + term.Reset)
-	fmt.Println(term.Blue + "Pictures Directory: " + term.Reset + Pictures)
-	fmt.Println(term.Blue + "Screenshots Directory:" + term.Reset + Screenshots)
-	fmt.Println(term.Blue + "Downloads Directory: " + term.Reset + Downloads)
+	heading(term.Yellow, "Utility Directories")
+	field("Pictures Directory: ", Pictures)
+	field("Screenshots Directory:", Screenshots)
+	field("Downloads Directory: ", Downloads)
 	// Check directories exist
-	fmt.Println(term.U + term.Yellow + "Directories Exist" + term.Reset)
-	_, err := os.Stat(z.GetRepo())
-	zetRepo := "true"
-	if err != nil {
-		zetRepo = term.Red + "false" + term.Reset
-	}
-	fmt.Println(term.Blue + "Zet Git Repo Exists: " + term.Reset + zetRepo)
-	if zetRepo == term.Red+"false"+term.Reset {
-		fmt.Println(term.Blue + "Zet GitHub Remote: " + term.Red + "Zet repo does not exist on host" + term.Reset)
+	heading(term.Yellow, "Directories Exist")
+	if _, err := os.Stat(Repo); err != nil {
+		field("Zet Git Repo Exists: ", failed)
+		field("Zet GitHub Remote: ", term.Red+"Zet repo does not exist on host"+term.Reset)
 		return nil
 	}
-	err = z.ChangeDir(z.GetRepo())
-	if err != nil {
+	field("Zet Git Repo Exists: ", "true")
+	if err := z.ChangeDir(Repo); err != nil {
 		return err
 	}
-	err = z.GitRemote()
-	zetRemote := "true"
-	if err != nil {
-		zetRemote = term.Red + "false" + term.Reset
+	remote := "true"
+	if err := z.GitRemote(); err != nil {
+		remote = failed
 	}
-	fmt.Println(term.Blue + "Zet GitHub Remote: " + term.Reset + zetRemote)
+	field("Zet GitHub Remote: ", remote)
 	return nil
 }
 
@@ -345,15 +288,5 @@ func (z *Zet) CheckZetConfig() error {
 // suffix that has the added advantage of being chronologically sortable
 // and more readable than the epoch.
 func Isosec() string {
-	return fmt.Sprintf("%v", time.Now().In(time.UTC).Format("20060102150405"))
-}
-
-// mkdir is the functional equivalent of 'mkdir -p' and is used to create new
-// folders recursively.
-func mkdir(path string) error {
-	err := os.MkdirAll(path, 0755)
-	if err != nil {
-		return err
-	}
-	return nil
+	return time.Now().UTC().Format("20060102150405")
 }
